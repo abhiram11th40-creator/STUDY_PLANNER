@@ -5,17 +5,27 @@ from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
+from docx import Document
 from pypdf import PdfReader
 
-st.set_page_config(page_title="AI PDF Study Planner", page_icon="📄")
-st.title("📄 AI PDF Study Planner")
-st.caption("Upload your syllabus or notes PDF and get a day-by-day study plan.")
+st.set_page_config(page_title="AI Study Planner", page_icon="📄")
+st.title("📄 AI Study Planner")
+st.caption("Upload your syllabus or notes (PDF or Word) and get a day-by-day study plan.")
 
 
-# ---------------- Step 1: read the PDF ----------------
+# ---------------- Step 1: read the file ----------------
 def read_pdf(file):
     reader = PdfReader(file)
     return "\n".join((page.extract_text() or "") for page in reader.pages)
+
+
+def read_docx(file):
+    doc = Document(file)
+    lines = [p.text for p in doc.paragraphs]
+    for table in doc.tables:  # syllabi are often written in tables
+        for row in table.rows:
+            lines.extend(dict.fromkeys(c.text for c in row.cells))  # skip merged-cell repeats
+    return "\n".join(lines)
 
 
 # ---------------- Step 2: find topics (offline NLP) ----------------
@@ -36,7 +46,6 @@ def extract_topics(text):
             topics.append(current)
         elif current:
             current["words"] += len(line.split())
-
     if len(topics) < 2:  # no headings found: split into equal parts
         words = text.split()
         n = min(8, max(2, len(words) // 300))
@@ -82,7 +91,7 @@ def plan_offline(topics, start, exam, hours_per_day, weak_keywords):
 
     ranked = sorted(zip(topics, weights), key=lambda x: -x[1])
     priorities = []
-    for i, (t, w) in enumerate(ranked):
+    for t, w in ranked:
         level = "high" if w >= 0.66 * max_w else "medium" if w >= 0.33 * max_w else "low"
         priorities.append({"topic": t["topic"], "priority": level,
                            "why": "Large or flagged as hard" if level == "high"
@@ -116,7 +125,8 @@ def plan_ai(text, start, exam, hours_per_day, weak, api_key):
         max_tokens=4000,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw = re.sub(r"```json|```", "", msg.content[0].text).strip()
+    reply = "".join(b.text for b in msg.content if b.type == "text")
+    raw = re.sub(r"```json|```", "", reply).strip()
     return json.loads(raw)
 
 
@@ -130,17 +140,23 @@ with st.sidebar:
     api_key = st.text_input("Claude API key (optional)", type="password",
                             help="Leave empty to use the offline planner.")
 
-pdf = st.file_uploader("Upload syllabus / notes (PDF)", type="pdf")
+uploaded = st.file_uploader("Upload syllabus / notes (PDF or Word)", type=["pdf", "docx"])
 pasted = st.text_area("...or paste the topics here", height=100)
 
 if st.button("Analyse and plan 🚀"):
     text = ""
-    if pdf:
-        text = read_pdf(pdf)
+    if uploaded:
+        try:
+            if uploaded.name.lower().endswith(".docx"):
+                text = read_docx(uploaded)
+            else:
+                text = read_pdf(uploaded)
+        except Exception as e:
+            st.error(f"Could not read the file ({e}).")
     text = (text + "\n" + pasted).strip()
 
     if len(text) < 20:
-        st.error("Upload a PDF with readable text, or paste your topics.")
+        st.error("Upload a PDF or Word file with readable text, or paste your topics.")
     elif exam < start:
         st.error("Exam date must be after the start date.")
     else:
@@ -178,3 +194,4 @@ if st.button("Analyse and plan 🚀"):
         st.download_button("Download plan (CSV)",
                            pd.DataFrame(rows).to_csv(index=False),
                            "study_plan.csv", "text/csv")
+    
