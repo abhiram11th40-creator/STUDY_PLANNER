@@ -2,24 +2,3 @@ streamlit
 pandas
 pypdf
 anthropic
-import streamlit as st
-from docx import Document
-
-def read_docx(file):
-    doc = Document(file)
-    text = [p.text for p in doc.paragraphs]
-    # syllabi are often in tables
-    for table in doc.tables:
-        for row in table.rows:
-            text.append(" | ".join(c.text for c in row.cells))
-    return "\n".join(text)
-
-file = st.file_uploader("Upload your syllabus", type=["pdf", "txt", "docx"])
-
-if file:
-    if file.name.lower().endswith(".docx"):
-        text = read_docx(file)
-    elif file.name.lower().endswith(".pdf"):
-        text = read_pdf(file)  # your existing PDF code
-    else:
-        text = file.read().decode("utf-8")
